@@ -5,13 +5,19 @@ import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
 import PDFDocument from 'pdfkit';
 import nunjucks from 'nunjucks';
 
-export const ROOT_DIR = process.cwd();
-export const EVIDENCE_DIR = path.resolve(ROOT_DIR, 'evidence');
-export const EXPORTS_DIR = path.resolve(ROOT_DIR, 'data', 'exports');
-export const TEMPLATES_DIR = path.resolve(ROOT_DIR, 'templates');
+import {
+  EVIDENCE_DIR,
+  EXPORTS_DIR,
+  NOTICE_TEMPLATE_PATH,
+  READONLY_TEMPLATES_DIR,
+  WRITABLE_TEMPLATES_DIR,
+  ensureRuntimeDirs,
+  resolveReadableFile,
+} from './paths';
 
-fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
-fs.mkdirSync(EXPORTS_DIR, { recursive: true });
+export { EVIDENCE_DIR, EXPORTS_DIR };
+
+ensureRuntimeDirs();
 
 export function safeResolve(baseDir: string, fileName: string): string {
   const safeBase = path.basename(fileName);
@@ -122,7 +128,10 @@ export function renderNoticeTemplate(templateText: string, context: Record<strin
 }
 
 export function getDefaultNoticeTemplate(): string {
-  const tplPath = path.resolve(TEMPLATES_DIR, 'notice_79_3_b.j2');
+  const tplPath = resolveReadableFile(
+    NOTICE_TEMPLATE_PATH,
+    path.resolve(READONLY_TEMPLATES_DIR, 'notice_79_3_b.j2'),
+  );
   if (fs.existsSync(tplPath)) {
     return fs.readFileSync(tplPath, 'utf-8');
   }
@@ -130,8 +139,8 @@ export function getDefaultNoticeTemplate(): string {
 }
 
 export function saveDefaultNoticeTemplate(text: string): void {
-  fs.mkdirSync(TEMPLATES_DIR, { recursive: true });
-  fs.writeFileSync(path.resolve(TEMPLATES_DIR, 'notice_79_3_b.j2'), text, 'utf-8');
+  fs.mkdirSync(WRITABLE_TEMPLATES_DIR, { recursive: true });
+  fs.writeFileSync(NOTICE_TEMPLATE_PATH, text, 'utf-8');
 }
 
 export async function generateNoticeDocx(noticeId: string, renderedText: string): Promise<string> {

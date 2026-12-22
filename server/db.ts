@@ -8,26 +8,34 @@ import type { ScoringRulesConfig } from '../src/core/types';
 import { createEvidenceSnapshotSvg } from './documents';
 import { SEED_COMPLAINTS, SEED_SITES } from './seed';
 
-const ROOT_DIR = process.cwd();
-const DATA_DIR = path.resolve(ROOT_DIR, 'data');
-fs.mkdirSync(DATA_DIR, { recursive: true });
+import {
+  CONFIG_PATH,
+  DB_PATH,
+  READONLY_CONFIG_PATH,
+  READONLY_SCORING_PATH,
+  SCORING_PATH,
+  ensureRuntimeDirs,
+  resolveReadableFile,
+} from './paths';
 
-export const DB_PATH = path.resolve(DATA_DIR, 'cyberpatrol.db');
-export const CONFIG_PATH = path.resolve(ROOT_DIR, 'config.yaml');
-export const SCORING_PATH = path.resolve(ROOT_DIR, 'scoring_rules.yaml');
+ensureRuntimeDirs();
+
+export { DB_PATH, CONFIG_PATH, SCORING_PATH };
 
 export const db = new DatabaseSync(DB_PATH);
 
 export function loadAppConfig(): Record<string, any> {
   try {
-    if (!fs.existsSync(CONFIG_PATH)) return {};
-    return (yaml.load(fs.readFileSync(CONFIG_PATH, 'utf-8')) as Record<string, any>) || {};
+    const target = resolveReadableFile(CONFIG_PATH, READONLY_CONFIG_PATH);
+    if (!fs.existsSync(target)) return {};
+    return (yaml.load(fs.readFileSync(target, 'utf-8')) as Record<string, any>) || {};
   } catch {
     return {};
   }
 }
 
 export function saveAppConfig(cfg: Record<string, any>): void {
+  ensureRuntimeDirs();
   fs.writeFileSync(CONFIG_PATH, yaml.dump(cfg), 'utf-8');
 }
 
@@ -38,14 +46,16 @@ export function loadScoringRules(): ScoringRulesConfig {
     rules: [],
   };
   try {
-    if (!fs.existsSync(SCORING_PATH)) return fallback;
-    return (yaml.load(fs.readFileSync(SCORING_PATH, 'utf-8')) as ScoringRulesConfig) || fallback;
+    const target = resolveReadableFile(SCORING_PATH, READONLY_SCORING_PATH);
+    if (!fs.existsSync(target)) return fallback;
+    return (yaml.load(fs.readFileSync(target, 'utf-8')) as ScoringRulesConfig) || fallback;
   } catch {
     return fallback;
   }
 }
 
 export function saveScoringRules(rules: ScoringRulesConfig): void {
+  ensureRuntimeDirs();
   fs.writeFileSync(SCORING_PATH, yaml.dump(rules), 'utf-8');
 }
 
