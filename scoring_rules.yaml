@@ -1,0 +1,99 @@
+# Rules-based risk scoring engine configuration.
+# Any single category is capped at max_category_share (30%) of total score.
+
+max_category_share: 0.30
+
+thresholds:
+  low_max: 24
+  medium_max: 49
+  high_max: 74
+  critical_min: 75
+
+rules:
+  # Domain category
+  - id: domain_new_registration
+    name: "Newly registered domain (< 30 days)"
+    category: domain
+    weight: 18
+    description: "Domain created within the last 30 days, typical of disposable scam infrastructure."
+  - id: domain_suspicious_tld
+    name: "High-abuse TLD (.xyz, .top, .click, .tk, .vip, .online, .shop)"
+    category: domain
+    weight: 12
+    description: "Domain uses a top-level domain frequently abused in phishing campaigns."
+  - id: domain_brand_typosquat
+    name: "Brand or government impersonation keywords in domain"
+    category: domain
+    weight: 20
+    description: "Domain contains banking, KYC, government, courier, or utility brand terms."
+  - id: domain_privacy_or_no_abuse
+    name: "Missing registrar abuse contact or WHOIS privacy"
+    category: domain
+    weight: 8
+    description: "Registrar abuse contact is unavailable or ownership details are redacted."
+
+  # Content category
+  - id: content_login_form
+    name: "Credential / login form present"
+    category: content
+    weight: 16
+    description: "Page renders username/password, PIN, or OTP input fields."
+  - id: content_urgency_lure
+    name: "Urgency or threat language detected"
+    category: content
+    weight: 14
+    description: "Text warns of account suspension, legal penalty, electricity cut, or KYC expiry."
+  - id: content_contact_mismatch
+    name: "Off-platform contact lure (Telegram/WhatsApp)"
+    category: content
+    weight: 12
+    description: "Directs victims to personal WhatsApp numbers or Telegram channels for support."
+  - id: content_cloned_branding
+    name: "Impersonated institution cues in visible text"
+    category: content
+    weight: 15
+    description: "Claims official affiliation with RBI, Police, SBI, HDFC, India Post, or ministries."
+
+  # Payment category
+  - id: payment_upi_direct
+    name: "Direct UPI ID or UPI QR payment request"
+    category: payment
+    weight: 18
+    description: "Requests direct transfer to a personal or merchant UPI VPA or QR code."
+  - id: payment_crypto_wallet
+    name: "Cryptocurrency wallet or transfer demand"
+    category: payment
+    weight: 20
+    description: "Requests USDT, BTC, or ETH deposits promising returns or release fees."
+  - id: payment_gift_card
+    name: "Gift card or prepaid voucher payment"
+    category: payment
+    weight: 15
+    description: "Asks for Amazon, Google Play, or iTunes gift card codes."
+  - id: payment_external_gateway
+    name: "Unverified payment link / card capture / bank transfer"
+    category: payment
+    weight: 16
+    description: "Embeds third-party payment links, IMPS/NEFT/RTGS details, or card input fields."
+
+  # Intelligence category
+  - id: intel_ssl_invalid
+    name: "Self-signed, expired, or missing SSL certificate"
+    category: intelligence
+    weight: 16
+    description: "TLS certificate is absent, expired, or issued by a free short-lived issuer on a banking lure."
+  - id: intel_blacklist_hit
+    name: "Matched local threat blacklist keywords"
+    category: intelligence
+    weight: 22
+    description: "Domain or URL matches known phishing patterns in the offline watchlist."
+  - id: intel_redirect_chain
+    name: "Multi-hop redirect or URL shortener detected"
+    category: intelligence
+    weight: 12
+    description: "Original URL redirects through shortened or unrelated domains."
+  - id: intel_bulletproof_hosting
+    name: "High-risk ASN / offshore hosting provider"
+    category: intelligence
+    weight: 10
+    description: "Hosting ASN or org matches frequent abuse infrastructure or unavailable MX."

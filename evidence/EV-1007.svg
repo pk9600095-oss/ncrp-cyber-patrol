@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <rect width="960" height="540" fill="#F8FAFC"/>
+  <rect x="24" y="24" width="912" height="492" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="24" y="24" width="912" height="52" rx="10" fill="#0F172A"/>
+  <rect x="24" y="60" width="912" height="16" fill="#0F172A"/>
+  <circle cx="50" cy="50" r="5" fill="#475569"/>
+  <circle cx="68" cy="50" r="5" fill="#475569"/>
+  <circle cx="86" cy="50" r="5" fill="#475569"/>
+  <rect x="114" y="36" width="600" height="28" rx="5" fill="#1E293B"/>
+  <text x="128" y="55" font-family="monospace" font-size="12" fill="#E2E8F0">https://fastag-block-fix.tk</text>
+  <text x="734" y="55" font-family="monospace" font-size="11" fill="#94A3B8">EV: EV-1007</text>
+
+  <rect x="52" y="102" width="856" height="62" rx="6" fill="#F1F5F9" stroke="#E2E8F0"/>
+  <text x="70" y="126" font-family="sans-serif" font-size="16" font-weight="700" fill="#0F172A">Unreachable — DNS Resolution Failed</text>
+  <text x="70" y="148" font-family="monospace" font-size="12" fill="#B91C1C">CAPTURE STATUS: DNS FAILURE</text>
+  <text x="480" y="148" font-family="monospace" font-size="11" fill="#475569">DOMAIN: fastag-block-fix.tk</text>
+
+  <text x="52" y="198" font-family="sans-serif" font-size="12" font-weight="600" fill="#64748B">CAPTURED PAGE TEXT EXCERPT</text>
+  <rect x="52" y="210" width="856" height="156" rx="6" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="70" y="238" font-family="monospace" font-size="12.5" fill="#1E293B">No visible page body captured.</text>
+
+  <text x="52" y="400" font-family="sans-serif" font-size="12" font-weight="600" fill="#64748B">DETECTED INTERACTIVE SURFACES</text>
+  <rect x="52" y="412" width="204" height="42" rx="6" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="70" y="438" font-family="sans-serif" font-size="13" font-weight="600" fill="#64748B">Form Elements: None</text>
+
+  <rect x="270" y="412" width="204" height="42" rx="6" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="288" y="438" font-family="sans-serif" font-size="13" font-weight="600" fill="#64748B">Login / OTP: None</text>
+
+  <rect x="488" y="412" width="204" height="42" rx="6" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="506" y="438" font-family="sans-serif" font-size="13" font-weight="600" fill="#64748B">Payment Flow: None</text>
+
+  <rect x="706" y="412" width="202" height="42" rx="6" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="724" y="438" font-family="monospace" font-size="11" fill="#475569">2026-12-22T15:48:29Z</text>
+
+  <line x1="52" y1="478" x2="908" y2="478" stroke="#E2E8F0"/>
+  <text x="52" y="498" font-family="monospace" font-size="11" fill="#64748B">ORIGINAL URL: https://fastag-block-fix.tk</text>
+</svg>

@@ -1,0 +1,46 @@
+# NCRP Cyber Patrol Configuration
+# All runtime settings stay in this file. Never hardcode API keys in code.
+
+app:
+  name: "NCRP Cyber Patrol Workbench"
+  host: "127.0.0.1"
+  port: 8000
+  offline_mode: true
+  allow_live_network_lookups: false
+  database_path: "data/cyberpatrol.db"
+  evidence_dir: "evidence"
+  exports_dir: "data/exports"
+  templates_dir: "templates"
+
+ollama:
+  enabled: true
+  base_url: "http://127.0.0.1:11434"
+  model: "llama3.1"
+  timeout_seconds: 30
+
+playwright:
+  headless: true
+  timeout_ms: 15000
+  viewport_width: 1280
+  viewport_height: 800
+  user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) CyberPatrolBot/1.0"
+
+monitoring:
+  enabled: true
+  interval_minutes: 60
+  blacklist_keywords:
+    - "kyc-update"
+    - "sbi-reward"
+    - "fastag-block"
+    - "challan-pay"
+    - "pm-kisan"
+    - "loan-instant"
+    - "crypto-double"
+    - "telegram-task"
+
+notices:
+  issuing_agency: "Cyber Crime Investigation Cell (State Police)"
+  authorized_officer_default: "Inspector (Cyber Patrol Unit)"
+  legal_section: "Section 79(3)(b) of the Information Technology Act, 2000"
+  compliance_hours: 36
+  api_key_env_var: "CYBERPATROL_API_KEY"

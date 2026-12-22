@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NCRP Cyber Patrol (Offline FastAPI)</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header>
+    <h1>NCRP Cyber Patrol Workbench</h1>
+    <div class="actions">
+      <a href="/api/sample-csv">Download Sample CSV</a>
+      <a href="/api/export/csv">Export CSV</a>
+      <a href="/api/export/xlsx">Export XLSX</a>
+    </div>
+  </header>
+  <main>
+    <section class="panel">
+      <h2>1. Ingest NCRP File (CSV / XLSX)</h2>
+      <form id="uploadForm">
+        <input type="file" id="fileInput" accept=".csv,.xlsx" required />
+        <button type="submit">Upload &amp; Ingest</button>
+      </form>
+      <pre id="ingestStatus"></pre>
+    </section>
+    <section class="panel">
+      <h2>2. Two-Stage Indicator Extraction</h2>
+      <button id="extractBtn">Run Regex + Ollama Extraction</button>
+      <select id="typeFilter">
+        <option value="">All Types</option>
+        <option value="url">url</option>
+        <option value="domain">domain</option>
+        <option value="upi_id">upi_id</option>
+        <option value="phone">phone</option>
+        <option value="email">email</option>
+        <option value="telegram_username">telegram_username</option>
+        <option value="instagram_handle">instagram_handle</option>
+        <option value="facebook_profile">facebook_profile</option>
+        <option value="whatsapp">whatsapp</option>
+        <option value="payment_link">payment_link</option>
+      </select>
+      <table id="indicatorsTable">
+        <thead><tr><th>Type</th><th>Raw</th><th>Normalized</th><th>Confidence</th><th>Stage</th><th>Complaint</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+    <section class="panel">
+      <h2>3. Complaints &amp; Quarantine</h2>
+      <div id="complaintsSummary"></div>
+      <table id="complaintsTable">
+        <thead><tr><th>ID</th><th>State</th><th>Category</th><th>Crime Additional Information</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,54 @@
+OFFICE OF THE {{ issuing_agency }}
+NOTICE UNDER {{ legal_section }}
+(Draft Notice — Mandatory Human Verification Completed)
+
+Notice Reference : {{ notice_id }}
+Date (UTC)       : {{ generated_at }}
+Subject          : Notice for immediate disabling / removal of unlawful online resource under {{ legal_section }}
+
+To,
+The Grievance Officer / Intermediary / Registrar / Hosting Provider,
+Target Domain    : {{ domain }}
+Registrar        : {{ registrar }}
+Abuse Contact    : {{ abuse_contact }}
+
+Sir / Madam,
+
+Whereas credible information and complaint records received through the National Cyber Crime Reporting Portal (NCRP) have been examined by the undersigned unit, and following independent human verification completed on {{ verified_at }} by {{ verified_by }}, it has been determined that the digital resource identified below is being used for unlawful cyber activity.
+
+IDENTIFICATION OF RESOURCE
+--------------------------
+Original Reported URL : {{ original_url }}
+Final Resolved URL    : {{ final_url }}
+Primary Domain        : {{ domain }}
+Verified Category     : {{ category }}
+Evidence Capture UTC  : {{ captured_at }}
+Evidence SHA-256 Hash : {{ evidence_hash }}
+Risk Assessment       : {{ risk_score }}/100 ({{ risk_level }})
+Related Complaint ID  : {{ complaint_id }}
+
+GROUNDING & JUSTIFICATION
+-------------------------
+{{ justification }}
+
+{% if remarks %}
+INVESTIGATOR REMARKS
+--------------------
+{{ remarks }}
+{% endif %}
+
+{% if supporting_evidence %}
+SUPPORTING EVIDENCE
+-------------------
+{{ supporting_evidence }}
+{% endif %}
+
+DIRECTION FOR COMPLIANCE
+------------------------
+In exercise of the powers conferred under {{ legal_section }} read with the Information Technology (Intermediary Guidelines and Digital Media Ethics Code) Rules, 2021, you are hereby called upon to disable public access to, remove, or suspend the above-identified URL/domain and preserve all underlying registration, IP access, DNS, and payment transaction logs within {{ compliance_hours }} hours of receipt of this notice.
+
+Failure to act upon actual knowledge within the statutory timeframe may result in forfeiture of safe-harbour exemption under Section 79(1) of the Information Technology Act, 2000.
+
+Authorized Officer: {{ verified_by }}
+Unit              : {{ issuing_agency }}
+Verification Mode : {{ decision }}

@@ -1,0 +1,6 @@
+{
+  "name": "NCRP Cyber Patrol Workbench",
+  "description": "Offline-ready NCRP cybercrime complaint ingestion, indicator extraction, evidence hashing, domain intelligence, risk scoring, human verification, and Section 79(3)(b) notice generation workbench.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
