@@ -13,16 +13,17 @@ import {
   evaluateExtractionDataset,
   extractIndicatorsRegex,
   recommendCategory,
-} from '../src/core/engine';
-import type { DomainIntelRecord, EvidenceRecord, ScoringRulesConfig } from '../src/core/types';
+} from '../src/core/engine.js';
+import type { EvidenceRecord, ScoringRulesConfig, VerificationDecision } from '../src/core/types.js';
 import {
-  db,
   initDatabase,
   loadAppConfig,
   loadScoringRules,
   saveAppConfig,
   saveScoringRules,
-} from './db';
+  storageEngine,
+  store,
+} from './db.js';
 import {
   EVIDENCE_DIR,
   EXPORTS_DIR,
@@ -33,17 +34,8 @@ import {
   renderNoticeTemplate,
   safeResolve,
   saveDefaultNoticeTemplate,
-} from './documents';
-import { READONLY_SAMPLE_CSV_PATH, READONLY_TESTS_DATASET_PATH } from './paths';
-
-let initialized = false;
-
-function ensureInit() {
-  if (!initialized) {
-    initDatabase();
-    initialized = true;
-  }
-}
+} from './documents.js';
+import { READONLY_SAMPLE_CSV_PATH, READONLY_TESTS_DATASET_PATH } from './paths.js';
 
 function isPrivateHost(hostname: string): boolean {
   const h = hostname.toLowerCase();
@@ -55,9 +47,8 @@ function isPrivateHost(hostname: string): boolean {
 
 function hydrateEvidenceRows(): EvidenceRecord[] {
   const rules = loadScoringRules();
-  const rows = db.prepare('SELECT * FROM evidence_ledger ORDER BY captured_at DESC, id ASC').all() as any[];
-  const intelRows = db.prepare('SELECT * FROM domain_intel').all() as unknown as DomainIntelRecord[];
-  const intelMap = new Map(intelRows.map((d) => [d.domain, d]));
+  const rows = store.listEvidenceRaw();
+  const intelMap = new Map(store.listDomains().map((d) => [d.domain, d]));
 
   return rows.map((r) => {
     const intel = intelMap.get(r.domain);
@@ -108,7 +99,7 @@ async function queryOllamaOptional(prompt: string): Promise<string | null> {
 }
 
 export function createApiApp() {
-  ensureInit();
+  initDatabase();
 
   const app = express();
   app.use(express.json({ limit: '5mb' }));
@@ -118,9 +109,12 @@ export function createApiApp() {
     limits: { fileSize: 10 * 1024 * 1024 },
   });
 
-  // Health & config
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', database: 'sqlite', offline_mode: loadAppConfig()?.app?.offline_mode ?? true });
+    res.json({
+      status: 'ok',
+      database: storageEngine,
+      offline_mode: loadAppConfig()?.app?.offline_mode ?? true,
+    });
   });
 
   app.get('/api/config', (_req, res) => {
@@ -140,17 +134,13 @@ export function createApiApp() {
     }
   });
 
-  // Overview dashboard summary
   app.get('/api/overview', (_req, res) => {
-    const complaints = (db.prepare('SELECT COUNT(*) as cnt FROM complaints').get() as any).cnt;
-    const quarantine = (db.prepare('SELECT COUNT(*) as cnt FROM quarantine').get() as any).cnt;
-    const indicators = db.prepare('SELECT type, COUNT(*) as cnt FROM indicators GROUP BY type').all() as Array<{
-      type: string;
-      cnt: number;
-    }>;
+    const complaints = store.countComplaints();
+    const quarantine = store.countQuarantine();
+    const indicators = store.indicatorCountsByType();
     const evidence = hydrateEvidenceRows();
-    const alerts = (db.prepare('SELECT COUNT(*) as cnt FROM monitoring_alerts').get() as any).cnt;
-    const notices = (db.prepare('SELECT COUNT(*) as cnt FROM notices').get() as any).cnt;
+    const alerts = store.countAlerts();
+    const notices = store.countNotices();
 
     const riskCounts = { Low: 0, Medium: 0, High: 0, Critical: 0 };
     let verifiedCount = 0;
@@ -184,7 +174,6 @@ export function createApiApp() {
     });
   });
 
-  // Sample CSV download
   app.get('/api/sample-csv', (_req, res) => {
     if (fs.existsSync(READONLY_SAMPLE_CSV_PATH)) {
       res.download(READONLY_SAMPLE_CSV_PATH, 'sample_ncrp_complaints.csv');
@@ -200,11 +189,11 @@ export function createApiApp() {
     res.send(csv);
   });
 
-  // Complaints & ingestion
   app.get('/api/complaints', (_req, res) => {
-    const complaints = db.prepare('SELECT * FROM complaints ORDER BY ingested_at DESC, complaint_id DESC').all();
-    const quarantine = db.prepare('SELECT * FROM quarantine ORDER BY id DESC').all();
-    res.json({ complaints, quarantine });
+    res.json({
+      complaints: store.listComplaints(),
+      quarantine: store.listQuarantine(),
+    });
   });
 
   app.post('/api/ingest', upload.single('file'), (req, res) => {
@@ -237,17 +226,6 @@ export function createApiApp() {
       const headers = Object.keys(rows[0]);
       const mapping = detectColumns(headers);
       const now = new Date().toISOString();
-
-      const insertComplaint = db.prepare(`
-        INSERT OR REPLACE INTO complaints
-        (complaint_id, acknowledgement_no, state, category, sub_category, amount_lost, incident_date, crime_info, raw_json, ingested_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      const insertQuarantine = db.prepare(`
-        INSERT INTO quarantine (source_file, row_number, reason, raw_json, quarantined_at)
-        VALUES (?, ?, ?, ?, ?)
-      `);
-
       let ingested = 0;
       let quarantined = 0;
 
@@ -256,28 +234,28 @@ export function createApiApp() {
         const ack = String(mapping.acknowledgement_no ? rawRow[mapping.acknowledgement_no] ?? '' : '').trim();
         if (!crimeInfo || crimeInfo.length < 10) {
           quarantined++;
-          insertQuarantine.run(
-            path.basename(req.file!.originalname),
-            idx + 2,
-            'Missing or malformed Crime Additional Information',
-            JSON.stringify(rawRow),
-            now,
-          );
+          store.addQuarantine({
+            source_file: path.basename(req.file!.originalname),
+            row_number: idx + 2,
+            reason: 'Missing or malformed Crime Additional Information',
+            raw_json: JSON.stringify(rawRow),
+            quarantined_at: now,
+          });
           return;
         }
         const cid = ack || `CMP-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-        insertComplaint.run(
-          cid,
-          ack || cid,
-          String(mapping.state ? rawRow[mapping.state] ?? 'Unknown' : 'Unknown') || 'Unknown',
-          String(mapping.category ? rawRow[mapping.category] ?? 'Unclassified' : 'Unclassified') || 'Unclassified',
-          String(mapping.sub_category ? rawRow[mapping.sub_category] ?? '' : ''),
-          String(mapping.amount_lost ? rawRow[mapping.amount_lost] ?? '' : ''),
-          String(mapping.incident_date ? rawRow[mapping.incident_date] ?? '' : ''),
-          crimeInfo,
-          JSON.stringify(rawRow),
-          now,
-        );
+        store.upsertComplaint({
+          complaint_id: cid,
+          acknowledgement_no: ack || cid,
+          state: String(mapping.state ? rawRow[mapping.state] ?? 'Unknown' : 'Unknown') || 'Unknown',
+          category: String(mapping.category ? rawRow[mapping.category] ?? 'Unclassified' : 'Unclassified') || 'Unclassified',
+          sub_category: String(mapping.sub_category ? rawRow[mapping.sub_category] ?? '' : ''),
+          amount_lost: String(mapping.amount_lost ? rawRow[mapping.amount_lost] ?? '' : ''),
+          incident_date: String(mapping.incident_date ? rawRow[mapping.incident_date] ?? '' : ''),
+          crime_info: crimeInfo,
+          raw_json: JSON.stringify(rawRow),
+          ingested_at: now,
+        });
         ingested++;
       });
 
@@ -293,13 +271,10 @@ export function createApiApp() {
     }
   });
 
-  // Extraction & Indicators
   app.get('/api/indicators', (req, res) => {
     const type = typeof req.query.type === 'string' ? req.query.type.trim() : '';
     const search = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
-    let rows = type
-      ? (db.prepare('SELECT * FROM indicators WHERE type = ? ORDER BY id DESC').all(type) as any[])
-      : (db.prepare('SELECT * FROM indicators ORDER BY id DESC').all() as any[]);
+    let rows = store.listIndicators(type || undefined);
     if (search) {
       rows = rows.filter(
         (r) =>
@@ -307,22 +282,14 @@ export function createApiApp() {
           String(r.complaint_id).toLowerCase().includes(search),
       );
     }
-    const counts = db.prepare('SELECT type, COUNT(*) as cnt FROM indicators GROUP BY type ORDER BY cnt DESC').all();
-    res.json({ indicators: rows, counts });
+    res.json({ indicators: rows, counts: store.indicatorCountsByType() });
   });
 
   app.post('/api/extract', async (req, res) => {
     const useOllama = Boolean(req.body?.use_ollama ?? true);
-    const complaints = db.prepare('SELECT complaint_id, crime_info FROM complaints').all() as Array<{
-      complaint_id: string;
-      crime_info: string;
-    }>;
+    const complaints = store.listComplaints();
     const now = new Date().toISOString();
-    db.exec('DELETE FROM indicators');
-    const insert = db.prepare(`
-      INSERT INTO indicators (complaint_id, type, raw_value, normalized_value, confidence, source_stage, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `);
+    store.clearIndicators();
 
     let total = 0;
     let ollamaUsed = false;
@@ -363,15 +330,7 @@ export function createApiApp() {
       }
 
       for (const item of items) {
-        insert.run(
-          item.complaint_id,
-          item.type,
-          item.raw_value,
-          item.normalized_value,
-          item.confidence,
-          item.source_stage,
-          now,
-        );
+        store.addIndicator({ ...item, created_at: now });
         total++;
       }
     }
@@ -383,7 +342,6 @@ export function createApiApp() {
     });
   });
 
-  // Evidence & site analysis
   app.get('/api/evidence', (_req, res) => {
     res.json({ evidence: hydrateEvidenceRows() });
   });
@@ -487,88 +445,78 @@ export function createApiApp() {
       snippet: visibleText,
     });
 
-    const existingIntel = db.prepare('SELECT * FROM domain_intel WHERE domain = ?').get(domain);
-    if (!existingIntel) {
+    if (!store.getDomain(domain)) {
       const blacklist = (cfg?.monitoring?.blacklist_keywords || []) as string[];
       const blHit = blacklist.some((k) => domain.includes(String(k).toLowerCase())) ? 1 : 0;
-      db.prepare(`
-        INSERT INTO domain_intel
-        (domain, registrar, creation_date, expiry_date, domain_status, abuse_contact, nameservers, mx_records, resolved_ip, hosting_org, asn, ssl_issuer, ssl_validity, blacklist_hit, lookup_source, cached_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
+      store.upsertDomain({
         domain,
-        'unavailable',
-        now.slice(0, 10),
-        'unavailable',
-        failureReason === 'DNS failure' ? 'suspended' : 'active',
-        'unavailable',
-        'unavailable',
-        'unavailable',
-        failureReason ? 'unavailable' : '203.0.113.45',
-        'unavailable',
-        'unavailable',
-        failureReason ? 'unavailable' : 'Self-Signed / Unverified',
-        'unavailable',
-        blHit,
-        allowLive ? 'live-lookup' : 'offline-cache',
-        now,
-      );
+        registrar: 'unavailable',
+        creation_date: now.slice(0, 10),
+        expiry_date: 'unavailable',
+        domain_status: failureReason === 'DNS failure' ? 'suspended' : 'active',
+        abuse_contact: 'unavailable',
+        nameservers: 'unavailable',
+        mx_records: 'unavailable',
+        resolved_ip: failureReason ? 'unavailable' : '203.0.113.45',
+        hosting_org: 'unavailable',
+        asn: 'unavailable',
+        ssl_issuer: failureReason ? 'unavailable' : 'Self-Signed / Unverified',
+        ssl_validity: 'unavailable',
+        blacklist_hit: blHit,
+        lookup_source: allowLive ? 'live-lookup' : 'offline-cache',
+        cached_at: now,
+      });
     }
 
     const rec = recommendCategory(visibleText, domain);
-    db.prepare(`
-      INSERT INTO evidence_ledger
-      (id, complaint_id, original_url, final_url, domain, http_status, captured_at, screenshot_path, sha256_hash, visible_text, has_form, has_login, has_payment, has_contact, failure_reason, payment_methods_json, ai_category, ai_confidence, ai_rationale, verification_status, verified_category, verified_by, verified_at, verification_remarks, supporting_evidence)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', '', '', '', '')
-    `).run(
-      evId,
-      complaintId,
-      rawUrl,
-      finalUrl,
+    store.upsertEvidence({
+      id: evId,
+      complaint_id: complaintId,
+      original_url: rawUrl,
+      final_url: finalUrl,
       domain,
-      httpStatus,
-      now,
-      snap.relativePath,
-      snap.sha256,
-      visibleText,
-      hasForm,
-      hasLogin,
-      hasPayment,
-      hasContact,
-      failureReason,
-      JSON.stringify(payments),
-      rec.category,
-      rec.confidence,
-      rec.rationale,
-    );
+      http_status: httpStatus,
+      captured_at: now,
+      screenshot_path: snap.relativePath,
+      sha256_hash: snap.sha256,
+      visible_text: visibleText,
+      has_form: hasForm,
+      has_login: hasLogin,
+      has_payment: hasPayment,
+      has_contact: hasContact,
+      failure_reason: failureReason,
+      payment_methods_json: JSON.stringify(payments),
+      ai_category: rec.category,
+      ai_confidence: rec.confidence,
+      ai_rationale: rec.rationale,
+      verification_status: 'pending',
+      verified_category: '',
+      verified_by: '',
+      verified_at: '',
+      verification_remarks: '',
+      supporting_evidence: '',
+    });
 
-    const hydrated = hydrateEvidenceRows().find((x) => x.id === evId);
-    res.json({ evidence: hydrated });
+    res.json({ evidence: hydrateEvidenceRows().find((x) => x.id === evId) });
   });
 
-  // Domain intelligence
   app.get('/api/domains', (_req, res) => {
-    const domains = db.prepare('SELECT * FROM domain_intel ORDER BY blacklist_hit DESC, domain ASC').all();
-    res.json({ domains });
+    res.json({ domains: store.listDomains() });
   });
 
   app.post('/api/domains/:domain/refresh', (req, res) => {
     const domain = String(req.params.domain || '').trim().toLowerCase();
-    const row = db.prepare('SELECT * FROM domain_intel WHERE domain = ?').get(domain) as any;
-    if (!row) {
+    if (!store.getDomain(domain)) {
       res.status(404).json({ error: 'Domain not found in offline cache.' });
       return;
     }
-    const now = new Date().toISOString();
-    db.prepare('UPDATE domain_intel SET cached_at = ?, lookup_source = ? WHERE domain = ?').run(
-      now,
-      'offline-cache-verified',
-      domain,
-    );
-    res.json({ domain: db.prepare('SELECT * FROM domain_intel WHERE domain = ?').get(domain) });
+    store.updateDomainFields(domain, {
+      cached_at: new Date().toISOString(),
+      lookup_source: 'offline-cache-verified',
+    });
+    res.json({ domain: store.getDomain(domain) });
   });
 
-  // Scoring rules
   app.get('/api/scoring-rules', (_req, res) => {
     res.json(loadScoringRules());
   });
@@ -583,16 +531,15 @@ export function createApiApp() {
     res.json({ saved: true, config: payload, evidence: hydrateEvidenceRows() });
   });
 
-  // Human verification (MANDATORY gate before notice generation)
   app.post('/api/sites/:id/verify', (req, res) => {
     const id = String(req.params.id || '').trim();
-    const decision = String(req.body?.status || '').trim();
+    const decision = String(req.body?.status || '').trim() as VerificationDecision;
     const category = String(req.body?.category || '').trim();
     const verifiedBy = String(req.body?.verified_by || '').trim();
     const remarks = String(req.body?.remarks || '').trim();
     const supporting = String(req.body?.supporting_evidence || '').trim();
 
-    const allowed = ['accepted', 'rejected', 'modified', 'requires_examination', 'benign'];
+    const allowed: VerificationDecision[] = ['accepted', 'rejected', 'modified', 'requires_examination', 'benign'];
     if (!allowed.includes(decision)) {
       res.status(400).json({ error: 'Invalid verification decision.' });
       return;
@@ -602,30 +549,23 @@ export function createApiApp() {
       return;
     }
 
-    const existing = db.prepare('SELECT * FROM evidence_ledger WHERE id = ?').get(id);
-    if (!existing) {
+    const ok = store.updateVerification(id, {
+      verification_status: decision,
+      verified_category: category,
+      verified_by: verifiedBy,
+      verified_at: new Date().toISOString(),
+      verification_remarks: remarks,
+      supporting_evidence: supporting,
+    });
+    if (!ok) {
       res.status(404).json({ error: 'Evidence record not found.' });
       return;
     }
-
-    const now = new Date().toISOString();
-    db.prepare(`
-      UPDATE evidence_ledger
-      SET verification_status = ?, verified_category = ?, verified_by = ?, verified_at = ?,
-          verification_remarks = ?, supporting_evidence = ?
-      WHERE id = ?
-    `).run(decision, category, verifiedBy, now, remarks, supporting, id);
-
-    res.json({
-      saved: true,
-      evidence: hydrateEvidenceRows().find((e) => e.id === id),
-    });
+    res.json({ saved: true, evidence: hydrateEvidenceRows().find((e) => e.id === id) });
   });
 
-  // Notices
   app.get('/api/notices', (_req, res) => {
-    const notices = db.prepare('SELECT * FROM notices ORDER BY generated_at DESC').all();
-    res.json({ notices, template: getDefaultNoticeTemplate() });
+    res.json({ notices: store.listNotices(), template: getDefaultNoticeTemplate() });
   });
 
   app.put('/api/notices/template', (req, res) => {
@@ -656,7 +596,7 @@ export function createApiApp() {
         return;
       }
 
-      const intel = (db.prepare('SELECT * FROM domain_intel WHERE domain = ?').get(ev.domain) as any) || {};
+      const intel = store.getDomain(ev.domain) || ({} as any);
       const cfg = loadAppConfig();
       const nCfg = cfg.notices || {};
       const noticeId = `SEC79-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
@@ -692,10 +632,17 @@ export function createApiApp() {
       const docxFile = await generateNoticeDocx(noticeId, rendered);
       const pdfFile = await generateNoticePdf(noticeId, rendered);
 
-      db.prepare(`
-        INSERT INTO notices (notice_id, evidence_id, domain, category, verified_by, docx_path, pdf_path, rendered_text, generated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(noticeId, ev.id, ev.domain, category, ev.verified_by, docxFile, pdfFile, rendered, now);
+      store.addNotice({
+        notice_id: noticeId,
+        evidence_id: ev.id,
+        domain: ev.domain,
+        category,
+        verified_by: ev.verified_by,
+        docx_path: docxFile,
+        pdf_path: pdfFile,
+        rendered_text: rendered,
+        generated_at: now,
+      });
 
       res.json({
         notice: {
@@ -728,12 +675,10 @@ export function createApiApp() {
     }
   });
 
-  // Monitoring & alerts
   app.get('/api/monitoring', (_req, res) => {
-    const alerts = db.prepare('SELECT * FROM monitoring_alerts ORDER BY detected_at DESC').all();
     const cfg = loadAppConfig();
     res.json({
-      alerts,
+      alerts: store.listAlerts(),
       schedule: {
         enabled: Boolean(cfg?.monitoring?.enabled ?? true),
         interval_minutes: Number(cfg?.monitoring?.interval_minutes ?? 60),
@@ -742,16 +687,11 @@ export function createApiApp() {
   });
 
   app.post('/api/monitoring/run', (_req, res) => {
-    const domains = db.prepare('SELECT * FROM domain_intel').all() as unknown as DomainIntelRecord[];
+    const domains = store.listDomains();
     const now = new Date().toISOString();
     const newAlerts: any[] = [];
-    const insertAlert = db.prepare(`
-      INSERT INTO monitoring_alerts (id, domain, change_type, previous_value, new_value, severity, detected_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `);
 
-    const candidates = domains.slice(0, 3);
-    for (const d of candidates) {
+    for (const d of domains.slice(0, 3)) {
       if (d.domain === 'hdfc-reward-claim.xyz' && d.ssl_issuer !== 'Expired Certificate') {
         const alert = {
           id: `ALT-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
@@ -759,11 +699,11 @@ export function createApiApp() {
           change_type: 'SSL Certificate Change',
           previous_value: d.ssl_issuer,
           new_value: 'Expired Certificate',
-          severity: 'high',
+          severity: 'high' as const,
           detected_at: now,
         };
-        insertAlert.run(alert.id, alert.domain, alert.change_type, alert.previous_value, alert.new_value, alert.severity, alert.detected_at);
-        db.prepare('UPDATE domain_intel SET ssl_issuer = ?, cached_at = ? WHERE domain = ?').run('Expired Certificate', now, d.domain);
+        store.addAlert(alert);
+        store.updateDomainFields(d.domain, { ssl_issuer: 'Expired Certificate', cached_at: now });
         newAlerts.push(alert);
       } else if (d.domain === 'megadeal-electronics.shop' && d.blacklist_hit === 0) {
         const alert = {
@@ -772,11 +712,11 @@ export function createApiApp() {
           change_type: 'Blacklist Status Change',
           previous_value: '0 (unlisted)',
           new_value: '1 (listed)',
-          severity: 'critical',
+          severity: 'critical' as const,
           detected_at: now,
         };
-        insertAlert.run(alert.id, alert.domain, alert.change_type, alert.previous_value, alert.new_value, alert.severity, alert.detected_at);
-        db.prepare('UPDATE domain_intel SET blacklist_hit = 1, cached_at = ? WHERE domain = ?').run(now, d.domain);
+        store.addAlert(alert);
+        store.updateDomainFields(d.domain, { blacklist_hit: 1, cached_at: now });
         newAlerts.push(alert);
       }
     }
@@ -791,22 +731,21 @@ export function createApiApp() {
         change_type: 'IP Address Change',
         previous_value: prevIp,
         new_value: nextIp,
-        severity: 'high',
+        severity: 'high' as const,
         detected_at: now,
       };
-      insertAlert.run(alert.id, alert.domain, alert.change_type, alert.previous_value, alert.new_value, alert.severity, alert.detected_at);
-      db.prepare('UPDATE domain_intel SET resolved_ip = ?, cached_at = ? WHERE domain = ?').run(nextIp, now, target.domain);
+      store.addAlert(alert);
+      store.updateDomainFields(target.domain, { resolved_ip: nextIp, cached_at: now });
       newAlerts.push(alert);
     }
 
     res.json({
       checked_domains: domains.length,
       new_alerts: newAlerts,
-      alerts: db.prepare('SELECT * FROM monitoring_alerts ORDER BY detected_at DESC').all(),
+      alerts: store.listAlerts(),
     });
   });
 
-  // Exports (CSV + Multi-sheet XLSX)
   app.get('/api/export/csv', (_req, res) => {
     const rows = hydrateEvidenceRows().map((e) => ({
       evidence_id: e.id,
@@ -834,8 +773,24 @@ export function createApiApp() {
 
   app.get('/api/export/xlsx', (_req, res) => {
     const wb = XLSX.utils.book_new();
-    const complaints = db.prepare('SELECT complaint_id, state, category, sub_category, amount_lost, incident_date, crime_info, ingested_at FROM complaints').all();
-    const indicators = db.prepare('SELECT complaint_id, type, raw_value, normalized_value, confidence, source_stage FROM indicators').all();
+    const complaints = store.listComplaints().map((c) => ({
+      complaint_id: c.complaint_id,
+      state: c.state,
+      category: c.category,
+      sub_category: c.sub_category,
+      amount_lost: c.amount_lost,
+      incident_date: c.incident_date,
+      crime_info: c.crime_info,
+      ingested_at: c.ingested_at,
+    }));
+    const indicators = store.listIndicators().map((i) => ({
+      complaint_id: i.complaint_id,
+      type: i.type,
+      raw_value: i.raw_value,
+      normalized_value: i.normalized_value,
+      confidence: i.confidence,
+      source_stage: i.source_stage,
+    }));
     const evidence = hydrateEvidenceRows().map((e) => ({
       id: e.id,
       domain: e.domain,
@@ -850,8 +805,8 @@ export function createApiApp() {
       verified_category: e.verified_category,
       verified_by: e.verified_by,
     }));
-    const domains = db.prepare('SELECT * FROM domain_intel').all();
-    const alerts = db.prepare('SELECT * FROM monitoring_alerts').all();
+    const domains = store.listDomains();
+    const alerts = store.listAlerts();
 
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(complaints), 'Complaints');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(indicators), 'Indicators');
@@ -860,15 +815,11 @@ export function createApiApp() {
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(alerts), 'Alerts');
 
     const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
-    res.setHeader(
-      'Content-Type',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    );
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', 'attachment; filename="cyberpatrol_results.xlsx"');
     res.send(buf);
   });
 
-  // 50-complaint extraction evaluation benchmark
   app.get('/api/tests/summary', (_req, res) => {
     if (!fs.existsSync(READONLY_TESTS_DATASET_PATH)) {
       res.status(404).json({ error: 'Labeled 50-complaint dataset not found.' });

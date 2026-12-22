@@ -13,7 +13,7 @@ import {
   WRITABLE_TEMPLATES_DIR,
   ensureRuntimeDirs,
   resolveReadableFile,
-} from './paths';
+} from './paths.js';
 
 export { EVIDENCE_DIR, EXPORTS_DIR };
 
